@@ -46,6 +46,12 @@ jobs:
       - name: Safety self test
         run: python agent.py --self-test
 
+      - name: Model check (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: python agent.py --llm-check
+
       - name: Poll Pachat
         env:
           PACHAT_TOKEN: ${{ secrets.PACHAT_TOKEN }}

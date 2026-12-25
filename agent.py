@@ -319,9 +319,19 @@ def self_test():
 TOKEN = os.environ.get("PACHAT_TOKEN", "")
 
 
+def llm_check():
+    """One cheap model call, to prove the key and the model choice work."""
+    reply = llm.chat([{"role": "user", "content": "Reply with the single word: ok"}],
+                     temperature=0, max_tokens=16)
+    print("[bro8] model %s answered: %r" % (reply.get("_model"), (reply.get("content") or "").strip()[:80]))
+    return 0
+
+
 def main():
     if "--self-test" in sys.argv:
         return self_test()
+    if "--llm-check" in sys.argv:
+        return llm_check()
     if not TOKEN:
         log("PACHAT_TOKEN missing")
         return 2
