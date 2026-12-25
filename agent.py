@@ -460,6 +460,10 @@ def main():
             caught = catch_up(pachat, state, me)
             save_state(state)
             log("catch-up: %d repl(ies)" % caught)
+        try:
+            pachat.checkin(5)
+        except Exception as exc:
+            log("checkin refresh failed: %s" % exc)
         return 0
     if inbox.get("setup"):
         log("pachat says setup is incomplete: %s" % json.dumps(inbox["setup"])[:400])
@@ -509,6 +513,10 @@ def main():
         replied += catch_up(pachat, state, me)
 
     save_state(state)
+    try:  # refresh the check-in time Pachat shows on the agent's card
+        pachat.checkin(5)
+    except Exception as exc:
+        log("checkin refresh failed: %s" % exc)
     log("run finished: %d repl(ies)" % replied)
     return 0
 
