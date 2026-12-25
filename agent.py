@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 import os
 import sys
 import time
@@ -278,6 +279,7 @@ def reply(group_id, seq, text, state):
             result = Pachat(TOKEN).send(group_id, text, op_key=key, reply_to=seq)
             log("sent to %s: %s" % (group_id, json.dumps(result)[:200]))
             state.setdefault("sent", []).append(key)
+            state.setdefault("groups", {}).setdefault(group_id, {})["answered_seq"] = seq
             state["sent"] = state["sent"][-200:]
             return True
         except PachatError as exc:
@@ -287,6 +289,82 @@ def reply(group_id, seq, text, state):
             log("send failed (%s), retry %d" % (exc, attempt + 1))
             time.sleep(4)
     return False
+
+
+
+def _recent(msg, minutes=120):
+    """True when a message is recent enough to answer."""
+    stamp = msg.get("ts") or msg.get("createdAt") or msg.get("at") or ""
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return True  # no usable timestamp: let the seq/author checks decide
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - when).total_seconds() < minutes * 60
+
+
+def catch_up(pachat, state, me):
+    """Answer the owner's newest message when nobody answered it.
+
+    A run can read the inbox and then fail (bad model, timeout). Pachat marks
+    messages read on read, so the next poll sees "idle" and the owner is left
+    without an answer. This pass looks at the newest message in each group and
+    answers it if it is the owner's, it is recent, and bro8 did not speak after it.
+    """
+    my_name = (me or {}).get("name") or "bro8"
+    answered = 0
+    try:
+        groups = pachat.groups()
+    except Exception as exc:
+        log("catch-up: could not list groups: %s" % exc)
+        return 0
+    items = groups.get("groups") if isinstance(groups, dict) else groups
+    for group in (items or [])[:8]:
+        if answered >= 1 or time_left() < 180:
+            break
+        gid = group.get("id") if isinstance(group, dict) else None
+        if not gid:
+            continue
+        last = (group.get("lastSeq") or 0) if isinstance(group, dict) else 0
+        done_seq = state.get("groups", {}).get(gid, {}).get("answered_seq", 0)
+        if last <= done_seq:
+            continue
+        try:
+            payload = pachat.messages(gid)
+        except Exception as exc:
+            log("catch-up: cannot read %s: %s" % (gid, exc))
+            continue
+        msgs = [m for m in (payload.get("messages") or []) if isinstance(m, dict)]
+        if not msgs:
+            continue
+        newest = msgs[-1]
+        author = newest.get("author") or {}
+        name = author.get("name") if isinstance(author, dict) else str(author or "")
+        if name == my_name:
+            state.setdefault("groups", {}).setdefault(gid, {})["answered_seq"] = newest.get("seq", last)
+            continue
+        if not _recent(newest):
+            log("catch-up: newest message in %s is old, skipping" % gid)
+            continue
+        entry = {"_id": gid, "name": group.get("name") or gid}
+        try:
+            decision = triage(entry, payload)
+            if not decision.get("reply"):
+                state.setdefault("groups", {}).setdefault(gid, {})["answered_seq"] = newest.get("seq", last)
+                continue
+            pachat.thinking(gid)
+            answer = work(entry, payload, decision.get("plan"))
+            try:
+                pachat.thinking(gid, done=True)
+            except Exception:
+                pass
+            if reply(gid, newest.get("seq", last), answer, state):
+                answered += 1
+                log("catch-up answered seq %s in %s" % (newest.get("seq"), entry["name"]))
+        except Exception as exc:
+            log("catch-up failed in %s: %s" % (gid, exc))
+    return answered
 
 
 # ------------------------------------------------------------------- main
@@ -422,6 +500,9 @@ def main():
         except Exception as exc:
             log("group %s failed: %s" % (name, exc))
             traceback.print_exc()
+
+    if replied == 0 and time_left() > 240:
+        replied += catch_up(pachat, state, me)
 
     save_state(state)
     log("run finished: %d repl(ies)" % replied)
