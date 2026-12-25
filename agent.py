@@ -34,6 +34,7 @@ MAX_GROUPS = int(os.environ.get("BRO8_MAX_GROUPS", "3"))
 MAX_REPLIES = int(os.environ.get("BRO8_MAX_REPLIES", "3"))
 MAX_STEPS = int(os.environ.get("BRO8_MAX_STEPS", "8"))
 BUDGET_SECONDS = int(os.environ.get("BRO8_BUDGET_SECONDS", "720"))
+CHECKIN_MINUTES = int(os.environ.get("BRO8_CHECKIN_MINUTES", "15"))
 
 START = time.time()
 
@@ -461,7 +462,7 @@ def main():
             save_state(state)
             log("catch-up: %d repl(ies)" % caught)
         try:
-            pachat.checkin(5)
+            pachat.checkin(CHECKIN_MINUTES)
         except Exception as exc:
             log("checkin refresh failed: %s" % exc)
         return 0
@@ -514,7 +515,7 @@ def main():
 
     save_state(state)
     try:  # refresh the check-in time Pachat shows on the agent's card
-        pachat.checkin(5)
+        pachat.checkin(CHECKIN_MINUTES)
     except Exception as exc:
         log("checkin refresh failed: %s" % exc)
     log("run finished: %d repl(ies)" % replied)
