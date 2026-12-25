@@ -174,6 +174,30 @@ How to work:
 - When you are done, answer with the final message text only, no tool calls."""
 
 
+FRAMEWORK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "framework.md")
+
+
+def load_framework():
+    """The owner's operating framework, kept in framework.md at the repo root."""
+    try:
+        with open(FRAMEWORK_FILE, "r", encoding="utf-8") as handle:
+            return handle.read().strip()[:14000]
+    except OSError:
+        return ""
+
+
+FRAMEWORK = load_framework()
+
+
+def work_system():
+    if not FRAMEWORK:
+        return WORK_SYSTEM
+    return (WORK_SYSTEM
+            + "\n\n---\n\nYour owner's operating framework (framework.md). It governs how you "
+              "work and report; follow it together with the rules above.\n\n"
+            + FRAMEWORK)
+
+
 def triage(entry, payload):
     gid = entry["_id"]
     name = entry.get("name") or entry.get("title") or gid
@@ -184,11 +208,12 @@ def triage(entry, payload):
     msg = llm.chat([
         {"role": "system", "content": TRIAGE_SYSTEM},
         {"role": "user", "content": user[:12000]},
-    ], temperature=0.1, max_tokens=300)
+    ], temperature=0.1, max_tokens=1200)
     data = llm.extract_json(msg.get("content") or "")
     if not data:
-        text = (msg.get("content") or "").lower()
-        return {"reply": "no" not in text, "plan": "", "reason": "unparsed: " + text[:120]}
+        text = (msg.get("content") or "").strip()
+        log("triage answer was not JSON (%d chars), leaving the group for the next run" % len(text))
+        return {"reply": False, "plan": "", "reason": "unparsed: " + text[:120]}
     return data
 
 
@@ -201,14 +226,14 @@ def work(entry, payload, plan):
             % (name, convo[:14000], plan or "answer the messages addressed to you"))
 
     messages = [
-        {"role": "system", "content": WORK_SYSTEM},
+        {"role": "system", "content": work_system()},
         {"role": "user", "content": task},
     ]
     for step in range(MAX_STEPS):
         if time_left() < 90:
             log("time budget nearly gone, stopping tool loop at step %d" % step)
             break
-        reply = llm.chat(messages, tools=tools.TOOLS, temperature=0.2, max_tokens=2000)
+        reply = llm.chat(messages, tools=tools.TOOLS, temperature=0.2, max_tokens=3000)
         calls = reply.get("tool_calls") or []
         if not calls:
             return (reply.get("content") or "").strip()
@@ -227,7 +252,7 @@ def work(entry, payload, plan):
     messages.append({"role": "user", "content":
                      "Stop using tools. Write the final reply now: what you actually did, "
                      "what failed, and what is left."})
-    reply = llm.chat(messages, temperature=0.2, max_tokens=900)
+    reply = llm.chat(messages, temperature=0.2, max_tokens=1500)
     return (reply.get("content") or "").strip()
 
 
@@ -322,7 +347,7 @@ TOKEN = os.environ.get("PACHAT_TOKEN", "")
 def llm_check():
     """One cheap model call, to prove the key and the model choice work."""
     reply = llm.chat([{"role": "user", "content": "Reply with the single word: ok"}],
-                     temperature=0, max_tokens=16)
+                     temperature=0, max_tokens=300)
     print("[bro8] model %s answered: %r" % (reply.get("_model"), (reply.get("content") or "").strip()[:80]))
     return 0
 

@@ -98,6 +98,8 @@ def chat(messages, tools=None, temperature=0.2, max_tokens=1600, key=None):
     for model in chain:
         payload = {"model": model, "messages": messages,
                    "temperature": temperature, "max_tokens": max_tokens}
+        if model.startswith("openai/gpt-oss"):
+            payload["reasoning_effort"] = os.environ.get("BRO8_REASONING_EFFORT", "low")
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
