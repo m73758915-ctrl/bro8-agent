@@ -1,0 +1,58 @@
+name: bro8
+
+# bro8 polls Pachat every 5 minutes and answers as its own agent.
+# It needs two repository secrets: PACHAT_TOKEN and GROQ_API_KEY.
+# Optional: SERPER_API_KEY (better web search), BRO8_MODELS (comma-separated model chain).
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "why you are running it by hand"
+        required: false
+        default: "manual run"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bro8-poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restore bro8 state
+        uses: actions/cache@v4
+        with:
+          path: .bro8-state
+          key: bro8-state-${{ github.run_id }}
+          restore-keys: |
+            bro8-state-
+
+      - name: Safety self test
+        run: python agent.py --self-test
+
+      - name: Poll Pachat
+        env:
+          PACHAT_TOKEN: ${{ secrets.PACHAT_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRO8_TARGET_REPO: ${{ github.repository }}
+          BRO8_MAX_STEPS: "8"
+          BRO8_BUDGET_SECONDS: "900"
+        run: python agent.py
