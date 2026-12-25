@@ -1,5 +1,5 @@
 /**
- * bro8 timer — starts the bro8 GitHub Actions workflow every 15 minutes.
+ * bro8 timer — starts the bro8 GitHub Actions workflow every 30 minutes.
  *
  * Why: GitHub's own cron on a new repository did not fire, and this is a free
  * timer on the owner's own Google account. It only calls the GitHub API; it
@@ -16,6 +16,7 @@ var OWNER = 'm73758915-ctrl';
 var REPO = 'bro8-agent';
 var WORKFLOW = 'bro8.yml';
 var REF = 'main';
+var INTERVAL_MINUTES = 30;
 
 function bro8Tick() {
   var token = PropertiesService.getScriptProperties().getProperty('GITHUB_TOKEN');
@@ -42,13 +43,13 @@ function bro8Tick() {
   }
 }
 
-/** Run once: replaces any old trigger with a fresh 15-minute one. */
+/** Run once: replaces any old trigger with a fresh 30-minute one. */
 function installTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (trigger) {
     ScriptApp.deleteTrigger(trigger);
   });
-  ScriptApp.newTrigger('bro8Tick').timeBased().everyMinutes(15).create();
-  Logger.log('bro8 timer installed: every 15 minutes');
+  ScriptApp.newTrigger('bro8Tick').timeBased().everyMinutes(INTERVAL_MINUTES).create();
+  Logger.log('bro8 timer installed: every %s minutes', INTERVAL_MINUTES);
 }
 
 /** Run once after installTrigger to prove the token works. */
