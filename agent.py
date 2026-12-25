@@ -455,7 +455,11 @@ def main():
 
     inbox = pachat.inbox(scheduled=True)
     if inbox.get("idle"):
-        log("inbox idle, nothing to do")
+        log("inbox idle; checking whether a failed run left the owner unanswered")
+        if time_left() > 240:
+            caught = catch_up(pachat, state, me)
+            save_state(state)
+            log("catch-up: %d repl(ies)" % caught)
         return 0
     if inbox.get("setup"):
         log("pachat says setup is incomplete: %s" % json.dumps(inbox["setup"])[:400])
