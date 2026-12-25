@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 import sys
 import time
@@ -63,6 +63,42 @@ def save_state(state):
             json.dump(state, handle, indent=2, sort_keys=True)
     except OSError as exc:
         log("could not save state: %s" % exc)
+
+
+BACKOFF_MINUTES = (30, 60)
+
+
+def backoff_until(state):
+    """When a rate limit is in force, the moment polls may resume (or None)."""
+    info = state.get("backoff") or {}
+    raw = info.get("until")
+    if not raw:
+        return None
+    try:
+        until = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return until if datetime.now(timezone.utc) < until else None
+
+
+def is_rate_limit(exc):
+    text = str(exc).lower()
+    return (getattr(exc, "status", None) == 429
+            or "rate limit" in text or "too many requests" in text)
+
+
+def note_rate_limit(state):
+    """Back off 30 minutes, then 60, so a throttled poll never hammers Pachat."""
+    info = state.get("backoff") or {}
+    streak = int(info.get("streak", 0))
+    minutes = BACKOFF_MINUTES[min(streak, len(BACKOFF_MINUTES) - 1)]
+    until = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+    state["backoff"] = {"until": until.isoformat(), "minutes": minutes, "streak": streak + 1}
+    save_state(state)
+    log("pachat rate limit: pausing polls for %d minutes (until %s)"
+        % (minutes, until.isoformat()))
 
 
 # ------------------------------------------------------------------ inbox
@@ -431,20 +467,8 @@ def llm_check():
     return 0
 
 
-def main():
-    if "--self-test" in sys.argv:
-        return self_test()
-    if "--llm-check" in sys.argv:
-        return llm_check()
-    if not TOKEN:
-        log("PACHAT_TOKEN missing")
-        return 2
-    if not os.environ.get("GROQ_API_KEY"):
-        log("GROQ_API_KEY missing")
-        return 2
-
+def poll(state):
     pachat = Pachat(TOKEN)
-    state = load_state()
 
     try:
         me = pachat.me()
@@ -520,6 +544,37 @@ def main():
         log("checkin refresh failed: %s" % exc)
     log("run finished: %d repl(ies)" % replied)
     return 0
+
+
+def main():
+    if "--self-test" in sys.argv:
+        return self_test()
+    if "--llm-check" in sys.argv:
+        return llm_check()
+    if not TOKEN:
+        log("PACHAT_TOKEN missing")
+        return 2
+    if not os.environ.get("GROQ_API_KEY"):
+        log("GROQ_API_KEY missing")
+        return 2
+
+    state = load_state()
+    until = backoff_until(state)
+    if until:
+        log("rate-limit backoff until %s; skipping this poll" % until.isoformat())
+        return 0
+    try:
+        code = poll(state)
+    except Exception as exc:
+        if is_rate_limit(exc):
+            note_rate_limit(state)
+            return 0
+        raise
+    if state.get("backoff"):
+        state.pop("backoff", None)
+        log("poll went through: rate-limit backoff cleared")
+    save_state(state)
+    return code
 
 
 if __name__ == "__main__":
